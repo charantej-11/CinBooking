@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CineBooking | Movie Ticket Booking</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .perspective-1000 { perspective: 1000px; }
+        .seat { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+        .seat:hover:not(.booked) { transform: scale(1.2); z-index: 10; }
+        .ticket-perforation { background-image: radial-gradient(circle at 0 50%, transparent 12px, white 13px); }
+        
+        .nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; cursor: pointer; transition: color 0.2s; }
+        .nav-item i { font-size: 20px; margin-bottom: 4px; }
+        .nav-item span { font-size: 10px; font-weight: 600; }
+        .nav-active { color: #f84464; }
+        .nav-inactive { color: #9ca3af; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 font-sans selection:bg-rose-100">
+
+    <div id="navbar-container"></div>
+    <div id="content-container" class="max-w-7xl mx-auto px-4 lg:px-8 py-8 pb-32">
+        <!-- Content injected here -->
+    </div>
+    <div id="mobile-nav-container"></div>
+
+    <!-- Modals -->
+    <div id="locationModal" class="fixed inset-0 bg-black/60 z-[100] hidden items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
+            <div class="p-5 border-b flex justify-between items-center">
+                <h3 class="font-bold text-lg">Select Location</h3>
+                <i class="fa-solid fa-xmark text-gray-400 cursor-pointer hover:text-rose-500" onclick="toggleLocationModal(false)"></i>
+            </div>
+            <div id="locationList" class="max-h-[60vh] overflow-y-auto grid grid-cols-1 sm:grid-cols-2"></div>
+        </div>
+    </div>
+
+    <script>
+        const state = {
+            step: 'home',
+            movies: [],
+            allMovies: [], // Master list for local filtering
+            selectedMovie: null,
+            selectedTheater: null,
+            selectedTime: null,
+            selectedDate: null,
+            selectedLocation: 'Warangal',
+            selectedSeats: [],
+            bookingId: null,
+            searchQuery: '',
+            bookedSeats: ['B4', 'B5', 'C12', 'G15', 'K22'],
+            userProfile: {
+                name: 'Gali Charantej',
+                email: 'galicharantej@gmail.com',
+                phone: '+91-7981338737'
+            },
+            isEditingProfile: false
+        };
+
+        const LOCATIONS = ["Warangal", "Hyderabad", "Janagaon", "Karimnagar", "Khammam", "Siddipet"];
+        const THEATERS = [
+            { id: 101, name: 'Amrutha Cinema: Hanumakonda', times: ['06:00 PM', '09:15 PM'] },
+            { id: 102, name: 'PVR: Warangal, Maddox Mall', times: ['04:50 PM', '07:25 PM', '11:00 PM'] },
+            { id: 103, name: 'Asian Sridevi Multiplex', times: ['04:35 PM', '07:40 PM'] }
+        ];
+        const SEAT_PRICE = 250;
+        const CONVENIENCE_FEE = 33.04;
+
+        const getDates = () => {
+            const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+            const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+            return Array.from({length: 7}, (_, i) => {
+                const d = new Date(); d.setDate(d.getDate() + i);
+                return {
+                    id: d.toISOString().split('T')[0],
+                    day: days[d.getDay()],
+                    dateNum: d.getDate(),
+                    month: months[d.getMonth()],
+                    full: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                };
+            });
+        };
+        const availableDates = getDates();
+
+        async function fetchMovies(query = "") {
+            state.searchQuery = query;
+            try {
+                const res = await fetch(`/api/movies?search=${encodeURIComponent(query)}`);
+                state.movies = await res.json();
+            } catch (e) {
+                // LOCAL FILTERING FALLBACK
+                const fallback = [
+                    { id: 1, title: 'Biker', rating: 9.3, votes: '8.1K+', genre: 'Action, Drama', director: 'K. Sandeep', image: 'https://images.filmibeat.com/webp/ph-big/2026/04/biker1775038989_0.jpeg' },
+                    { id: 2, title: 'Raakaasa', rating: 8.7, votes: '6K+', genre: 'Horror', director: 'Vikram K.', image: 'https://filmfreeway-production-storage-01-connector.filmfreeway.com/press_kits/posters/003/293/453/original/0ea2bc5396-poster.jpg?1751545614' },
+                    { id: 3, title: 'Leader', rating: 9.5, votes: '12K+', genre: 'Political', director: 'Shekhar Kammula', image: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?q=80&w=400' }
+                ];
+                if (!query) {
+                    state.movies = fallback;
+                } else {
+                    const q = query.toLowerCase();
+                    state.movies = fallback.filter(m => 
+                        m.title.toLowerCase().includes(q) || 
+                        m.genre.toLowerCase().includes(q) || 
+                        m.director.toLowerCase().includes(q)
+                    );
+                }
+            }
+            renderContent(); // Only update the content, keep navbar intact
+        }
+
+        function navigate(step, data = {}) {
+            state.step = step;
+            if(['home', 'movies', 'profile', 'events'].includes(step)) {
+                state.isEditingProfile = false;
+                state.selectedMovie = null;
+                state.selectedSeats = [];
+            }
+            Object.assign(state, data);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            render(); 
+        }
+
+        function toggleLocationModal(show) {
+            const modal = document.getElementById('locationModal');
+            modal.style.display = show ? 'flex' : 'none';
+            if(show) renderLocations();
+        }
+
+        function renderLocations() {
+            const container = document.getElementById('locationList');
+            container.innerHTML = LOCATIONS.map(loc => `
+                <div onclick="setLocation('${loc}')" class="px-6 py-4 flex justify-between items-center border-b hover:bg-gray-50 cursor-pointer transition-colors">
+                    <span class="text-sm ${state.selectedLocation === loc ? 'text-rose-500 font-bold' : 'text-gray-700'}">${loc}</span>
+                    ${state.selectedLocation === loc ? '<i class="fa-solid fa-check text-rose-500"></i>' : ''}
+                </div>
+            `).join('');
+        }
+
+        function setLocation(loc) {
+            state.selectedLocation = loc;
+            toggleLocationModal(false);
+            render();
+        }
+
+        function render() {
+            const nav = document.getElementById('navbar-container');
+            const mobileNav = document.getElementById('mobile-nav-container');
+            
+            nav.innerHTML = renderNavbar();
+            mobileNav.innerHTML = renderMobileNav();
+            renderContent();
+        }
+
+        function renderContent() {
+            const content = document.getElementById('content-container');
+            content.innerHTML = renderStepContent();
+        }
+
+        function renderNavbar() {
+            if(['ticket', 'seats'].includes(state.step)) return '';
+
+            return `
+            <nav class="bg-white border-b sticky top-0 z-40 shadow-sm">
+                <div class="max-w-7xl mx-auto px-4 lg:px-8 flex items-center justify-between h-16 lg:h-20">
+                    <div class="flex items-center gap-8">
+                        <div onclick="navigate('home')" class="cursor-pointer">
+                            <h1 class="text-2xl lg:text-3xl font-black text-rose-500 tracking-tighter">CineBooking</h1>
+                        </div>
+                        <div class="hidden md:flex items-center bg-gray-100 rounded-lg px-4 py-2 w-96 border border-gray-200 focus-within:border-rose-300">
+                            <i class="fa-solid fa-magnifying-glass text-gray-400"></i>
+                            <input type="text" oninput="fetchMovies(this.value)" placeholder="Search Movie, Genre or Director" class="bg-transparent border-none outline-none ml-3 text-sm w-full" value="${state.searchQuery}">
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-6">
+                        <div class="hidden lg:flex items-center gap-1 cursor-pointer" onclick="toggleLocationModal(true)">
+                            <span class="text-sm font-bold text-gray-700">${state.selectedLocation}</span>
+                            <i class="fa-solid fa-chevron-down text-[10px] ml-1"></i>
+                        </div>
+                        <button onclick="navigate('profile')" class="bg-rose-500 text-white px-5 py-2 rounded-md text-sm font-bold shadow-md hover:bg-rose-600 transition-colors">Profile</button>
+                    </div>
+                </div>
+                <div class="lg:hidden px-4 py-2 bg-gray-50 flex items-center justify-between border-t" onclick="toggleLocationModal(true)">
+                    <span class="text-xs font-bold text-gray-500 uppercase flex items-center gap-1"><i class="fa-solid fa-location-dot"></i> ${state.selectedLocation} <i class="fa-solid fa-chevron-right text-[8px] ml-1"></i></span>
+                    <i class="fa-solid fa-bell text-gray-400"></i>
+                </div>
+            </nav>`;
+        }
+
+        function renderStepContent() {
+            switch(state.step) {
+                case 'home': return renderHomeView();
+                case 'movies': return renderMoviesView();
+                case 'detail': return renderDetail();
+                case 'theatre': return renderTheatre();
+                case 'seats': return renderSeats();
+                case 'checkout': return renderCheckout();
+                case 'ticket': return renderTicket();
+                case 'profile': return renderProfile();
+                case 'events': return renderEvents();
+                default: return renderHomeView();
+            }
+        }
+
+        function renderHomeView() {
+            return `
+                ${!state.searchQuery ? `
+                <div class="mb-10 rounded-2xl overflow-hidden shadow-xl shadow-blue-100 group cursor-pointer">
+                    <div class="bg-gradient-to-r from-blue-700 to-blue-500 p-8 lg:p-12 text-white flex justify-between items-center relative overflow-hidden">
+                        <div class="z-10">
+                            <h2 class="text-4xl lg:text-6xl font-black italic mb-2">5% <span class="text-xl not-italic">Unlimited</span></h2>
+                            <p class="text-sm font-bold uppercase tracking-widest opacity-80">Cashback with CineCard</p>
+                            <button class="mt-4 bg-white text-blue-700 px-6 py-2 rounded-full font-black text-xs uppercase tracking-tighter">Apply Now</button>
+                        </div>
+                        <div class="z-10 bg-white/10 p-4 rounded-3xl backdrop-blur-md border border-white/20 rotate-12 group-hover:rotate-6 transition-transform">
+                             <div class="w-16 h-24 bg-black rounded-lg flex items-center justify-center text-3xl font-bold">P</div>
+                        </div>
+                    </div>
+                </div>` : ''}
+
+                <div class="flex justify-between items-center mb-8">
+                    <h3 class="text-xl font-black text-gray-800">${state.searchQuery ? 'Search Results' : 'Recommended Movies'}</h3>
+                    ${!state.searchQuery ? `<span onclick="navigate('movies')" class="text-rose-500 text-sm font-bold cursor-pointer hover:underline">See All <i class="fa-solid fa-chevron-right text-[8px]"></i></span>` : ''}
+                </div>
+                ${renderMoviesGrid()}
+            `;
+        }
+
+        function renderMoviesView() {
+            return `
+                <div class="flex items-center gap-4 mb-8">
+                    <i onclick="navigate('home')" class="fa-solid fa-arrow-left text-gray-400 cursor-pointer"></i>
+                    <h2 class="text-3xl font-black">All Movies</h2>
+                </div>
+                ${renderMoviesGrid()}
+            `;
+        }
+
+        function renderMoviesGrid() {
+            if (state.movies.length === 0) return `<div class="py-20 text-center text-gray-400 font-bold">No movies found matching your search.</div>`;
+            return `
+                <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-8 animate-in fade-in duration-300">
+                    ${state.movies.map(m => `
+                        <div onclick='navigate("detail", {selectedMovie: ${JSON.stringify(m)}})' class="cursor-pointer group">
+                            <div class="relative aspect-[2/3] rounded-2xl overflow-hidden shadow-lg transition-transform group-hover:-translate-y-2">
+                                <img src="${m.image}" class="w-full h-full object-cover">
+                                <div class="absolute bottom-0 left-0 right-0 bg-black/60 p-4 text-white text-xs font-bold flex justify-between backdrop-blur-sm">
+                                    <span><i class="fa-solid fa-star text-rose-500 mr-1"></i> ${m.rating}</span>
+                                    <span class="opacity-60">${m.votes} votes</span>
+                                </div>
+                            </div>
+                            <h4 class="mt-4 font-black text-base text-gray-900 leading-tight">${m.title}</h4>
+                            <p class="text-[10px] text-gray-400 font-bold uppercase mt-1 tracking-tighter">${m.genre}</p>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderProfile() {
+            const p = state.userProfile;
+            return `
+                <div class="max-w-2xl mx-auto bg-white p-8 md:p-12 rounded-[40px] shadow-2xl border border-gray-100 animate-in slide-in-from-bottom duration-300">
+                    <div class="flex flex-col items-center mb-10">
+                        <div class="w-24 h-24 bg-rose-50 rounded-full flex items-center justify-center text-rose-500 text-3xl font-black mb-4 ring-4 ring-rose-50 ring-offset-4">
+                            ${p.name.charAt(0)}
+                        </div>
+                        <h2 class="text-2xl font-black text-gray-900">${p.name}</h2>
+                        <p class="text-gray-400 font-bold text-xs uppercase tracking-[0.2em] mt-1">Premium Member</p>
+                    </div>
+                    <div class="space-y-6">
+                        ${state.isEditingProfile ? `
+                            <input type="text" id="edit-name" value="${p.name}" class="w-full p-4 bg-gray-50 border rounded-2xl outline-none focus:border-rose-500 font-bold mb-4" placeholder="Name">
+                            <input type="email" id="edit-email" value="${p.email}" class="w-full p-4 bg-gray-50 border rounded-2xl outline-none focus:border-rose-500 font-bold mb-4" placeholder="Email">
+                            <input type="text" id="edit-phone" value="${p.phone}" class="w-full p-4 bg-gray-50 border rounded-2xl outline-none focus:border-rose-500 font-bold mb-4" placeholder="Phone">
+                            <button onclick="saveProfile()" class="w-full bg-rose-500 text-white py-4 rounded-2xl font-black shadow-xl">Save Changes</button>
+                        ` : `
+                            <div class="p-6 bg-gray-50 rounded-2xl mb-4">
+                                <p class="text-[10px] font-black text-gray-400 uppercase">Email</p><p class="font-bold text-gray-800">${p.email}</p>
+                            </div>
+                            <button onclick="state.isEditingProfile = true; render()" class="w-full border-2 border-rose-500 text-rose-500 py-4 rounded-2xl font-black">Edit Details</button>
+                        `}
+                    </div>
+                </div>
+            `;
+        }
+
+        function saveProfile() {
+            state.userProfile.name = document.getElementById('edit-name').value;
+            state.userProfile.email = document.getElementById('edit-email').value;
+            state.userProfile.phone = document.getElementById('edit-phone').value;
+            state.isEditingProfile = false;
+            render();
+        }
+
+        function renderDetail() {
+            const m = state.selectedMovie;
+            return `
+                <div class="flex items-center gap-4 mb-8">
+                    <i onclick="navigate('home')" class="fa-solid fa-chevron-left text-gray-400 cursor-pointer"></i>
+                    <h2 class="text-xl font-black">${m.title}</h2>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-12">
+                    <img src="${m.image}" class="rounded-3xl shadow-2xl aspect-[2/3] object-cover w-full">
+                    <div class="lg:col-span-2 pt-4">
+                        <span class="text-3xl font-black">⭐ ${m.rating}/10</span>
+                        <p class="mt-4 text-gray-600">Experience ${m.title} in ${state.selectedLocation}.</p>
+                        <button onclick="navigate('theatre')" class="mt-10 bg-rose-500 text-white px-16 py-5 rounded-2xl font-black text-xl shadow-xl">Book tickets</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderTheatre() {
+            if(!state.selectedDate) state.selectedDate = availableDates[0];
+            return `
+                <div class="flex items-center gap-4 mb-8 border-b pb-4">
+                    <i onclick="navigate('detail')" class="fa-solid fa-chevron-left text-gray-400 cursor-pointer"></i>
+                    <h2 class="font-black">${state.selectedMovie.title}</h2>
+                </div>
+                <div class="mb-10 flex gap-4 overflow-x-auto no-scrollbar pb-4">
+                    ${availableDates.map(d => `
+                        <div onclick='state.selectedDate = ${JSON.stringify(d)}; render()' class="min-w-[75px] p-4 rounded-2xl cursor-pointer text-center ${state.selectedDate.id === d.id ? 'bg-rose-500 text-white shadow-lg' : 'bg-white border text-gray-400'}">
+                            <p class="text-[9px] font-black uppercase">${d.day}</p>
+                            <p class="text-lg font-black">${d.dateNum}</p>
+                        </div>
+                    `).join('')}
+                </div>
+                <div class="space-y-6">
+                    ${THEATERS.map(t => `
+                        <div class="p-8 bg-white rounded-3xl border border-gray-100 shadow-sm">
+                            <h3 class="font-black text-lg text-gray-800">${t.name}</h3>
+                            <div class="flex flex-wrap gap-4 mt-6">
+                                ${t.times.map(time => `
+                                    <button onclick='navigate("seats", {selectedTheater: ${JSON.stringify(t)}, selectedTime: "${time}"})' class="border-2 border-emerald-500/20 px-6 py-3 rounded-xl font-black text-emerald-600 hover:bg-emerald-50 transition-all">${time}</button>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        function renderSeats() {
+            const rows = ['A', 'B', 'C', 'D', 'E', 'F'];
+            return `
+                <div class="max-w-4xl mx-auto flex flex-col items-center bg-white p-12 rounded-[40px] shadow-2xl border border-gray-100 overflow-x-auto no-scrollbar">
+                    <header class="w-full flex justify-between items-center mb-12 border-b pb-6">
+                        <i onclick="navigate('theatre')" class="fa-solid fa-chevron-left text-gray-300 cursor-pointer"></i>
+                        <p class="font-black text-sm">${state.selectedMovie.title}</p>
+                    </header>
+                    <div class="inline-block relative">
+                        <div class="mb-12 w-full text-center text-[9px] font-black text-gray-200 uppercase tracking-[1em]">All eyes this way please</div>
+                        ${rows.map(row => `
+                            <div class="flex gap-4 mb-4 items-center">
+                                <span class="w-8 text-[10px] font-black text-gray-200">${row}</span>
+                                <div class="flex gap-2">
+                                    ${Array.from({length: 12}, (_, i) => {
+                                        const id = row + (i+1);
+                                        const selected = state.selectedSeats.includes(id);
+                                        return `<div onclick="toggleSeat('${id}')" class="w-8 h-8 rounded-lg cursor-pointer flex items-center justify-center text-[10px] font-black border-2 ${selected ? 'bg-rose-500 border-rose-500 text-white scale-110 shadow-lg' : 'border-emerald-400 text-emerald-500 bg-emerald-50/20 hover:bg-emerald-50'}">${i+1}</div>`;
+                                    }).join('')}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <button onclick="navigate('checkout')" ${state.selectedSeats.length === 0 ? 'disabled' : ''} class="mt-12 bg-rose-500 text-white px-12 py-4 rounded-2xl font-black text-lg disabled:opacity-20 transition-all shadow-xl">Pay ₹${state.selectedSeats.length * SEAT_PRICE}</button>
+                </div>
+            `;
+        }
+
+        function toggleSeat(id) {
+            if(state.selectedSeats.includes(id)) {
+                state.selectedSeats = state.selectedSeats.filter(s => s !== id);
+            } else {
+                state.selectedSeats.push(id);
+            }
+            renderContent();
+        }
+
+        function renderCheckout() {
+            const total = (state.selectedSeats.length * SEAT_PRICE) + CONVENIENCE_FEE;
+            return `
+                <div class="max-w-2xl mx-auto bg-white p-10 rounded-[40px] shadow-2xl border border-gray-100">
+                    <h2 class="text-3xl font-black mb-8">Confirm Booking</h2>
+                    <div class="space-y-4 mb-10">
+                        <div class="flex justify-between font-bold"><span>Movie</span><span>${state.selectedMovie.title}</span></div>
+                        <div class="flex justify-between font-bold"><span>Seats</span><span>${state.selectedSeats.join(', ')}</span></div>
+                        <div class="flex justify-between text-2xl font-black text-rose-500 border-t pt-4"><span>Total</span><span>₹${total.toFixed(2)}</span></div>
+                    </div>
+                    <button onclick="processBooking()" class="w-full bg-rose-500 text-white py-5 rounded-2xl font-black text-xl shadow-xl shadow-rose-100">Proceed to Payment</button>
+                </div>
+            `;
+        }
+
+        async function processBooking() {
+            state.bookingId = Math.random().toString(36).substring(7).toUpperCase();
+            navigate('ticket');
+        }
+
+        function renderTicket() {
+            return `
+                <div class="max-w-md mx-auto bg-white rounded-[50px] shadow-2xl overflow-hidden border border-gray-50">
+                    <div class="p-10">
+                        <h3 class="font-black text-2xl uppercase text-gray-900">${state.selectedMovie.title}</h3>
+                        <p class="text-sm font-black text-gray-800 mt-4">${state.selectedDate.full} | ${state.selectedTime}</p>
+                        <div class="border-t-4 border-dashed border-gray-100 py-10 flex flex-col items-center">
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=BOOK_${state.bookingId}" class="w-40 h-40 opacity-90 mb-6">
+                            <p class="font-black text-2xl tracking-[0.4em] uppercase text-gray-900">${state.bookingId}</p>
+                        </div>
+                        <button onclick="navigate('home')" class="w-full bg-gray-900 text-white py-4 rounded-2xl font-black uppercase text-xs tracking-[0.3em]">Home</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderEvents() {
+            return `<div class="text-center py-32 bg-white rounded-[40px] border-dashed border-2 border-gray-200 font-bold text-gray-400">Live Events Coming Soon!</div>`;
+        }
+
+        function renderMobileNav() {
+            const step = state.step;
+            const isHome = step === 'home';
+            const isMovies = step === 'movies' || step === 'detail' || step === 'theatre';
+            const isEvents = step === 'events';
+            const isProfile = step === 'profile';
+
+            return `
+                <nav class="lg:hidden fixed bottom-0 w-full bg-white border-t flex justify-around py-4 z-50 shadow-lg">
+                    <div onclick="navigate('home')" class="nav-item ${isHome ? 'nav-active' : 'nav-inactive'}">
+                        <i class="fa-solid fa-house"></i><span>Home</span>
+                    </div>
+                    <div onclick="navigate('movies')" class="nav-item ${isMovies ? 'nav-active' : 'nav-inactive'}">
+                        <i class="fa-solid fa-clapperboard"></i><span>Movies</span>
+                    </div>
+                    <div onclick="navigate('events')" class="nav-item ${isEvents ? 'nav-active' : 'nav-inactive'}">
+                        <i class="fa-solid fa-calendar-days"></i><span>Live Events</span>
+                    </div>
+                    <div onclick="navigate('profile')" class="nav-item ${isProfile ? 'nav-active' : 'nav-inactive'}">
+                        <i class="fa-solid fa-user"></i><span>Profile</span>
+                    </div>
+                </nav>
+            `;
+        }
+
+        // Initial Load
+        render();
+        fetchMovies();
+    </script>
+</body>
+</html>
